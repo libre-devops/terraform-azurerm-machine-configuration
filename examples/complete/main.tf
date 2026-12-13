@@ -72,7 +72,7 @@ module "tags" {
 
 module "rg" {
   source  = "libre-devops/rg/azurerm"
-  version = "~> 4.0"
+  version = "~> 5.0"
 
   resource_groups = [{ name = local.rg_name, location = local.location, tags = module.tags.tags }]
 }
@@ -95,7 +95,7 @@ module "subnet_calculator" {
 
 module "network" {
   source  = "libre-devops/network/azurerm"
-  version = "~> 4.0"
+  version = "~> 5.0"
 
   resource_group_id = module.rg.ids[local.rg_name]
   location          = local.location
@@ -119,7 +119,7 @@ module "network" {
 # inbound is opened: Machine Configuration is agent driven and outbound only.
 module "nsg" {
   source  = "libre-devops/nsg/azurerm"
-  version = "~> 4.0"
+  version = "~> 5.0"
 
   resource_group_id = module.rg.ids[local.rg_name]
   location          = local.location
@@ -138,7 +138,7 @@ module "nsg" {
 # vault stays firewalled and lets the action do the allow-list dance.
 module "keyvault" {
   source  = "libre-devops/keyvault/azurerm"
-  version = "~> 4.0"
+  version = "~> 5.0"
 
   resource_group_id = module.rg.ids[local.rg_name]
   location          = local.location
@@ -155,7 +155,7 @@ module "keyvault" {
 # Grant the applier data-plane write access to the vault via the role-assignment module.
 module "kv_rbac" {
   source  = "libre-devops/role-assignment/azurerm"
-  version = "~> 4.0"
+  version = "~> 5.0"
 
   role_assignments = {
     kv-secrets-officer = {
@@ -183,7 +183,7 @@ resource "random_password" "win_admin" {
 
 module "keyvault_secret" {
   source  = "libre-devops/keyvault-secret/azurerm"
-  version = "~> 4.0"
+  version = "~> 5.0"
 
   key_vault_id = module.keyvault.ids[local.kv_name]
 
@@ -200,7 +200,7 @@ module "keyvault_secret" {
 # Generate and vault the Linux SSH key pair (the private half is written to the vault, never surfaced).
 module "ssh_key" {
   source  = "libre-devops/ssh-key/azurerm"
-  version = "~> 4.0"
+  version = "~> 5.0"
 
   resource_group_id = module.rg.ids[local.rg_name]
   location          = local.location
@@ -225,7 +225,7 @@ module "ssh_key" {
 # CI uploads the .zips after apply through the storage firewall dance. Torn down with the resource group.
 module "package_storage" {
   source  = "libre-devops/storage-account/azurerm"
-  version = "~> 4.0"
+  version = "~> 5.0"
 
   resource_group_id = module.rg.ids[local.rg_name]
   location          = local.location
@@ -249,7 +249,7 @@ module "package_storage" {
 # storage firewall dance); management-plane roles alone cannot write blobs.
 module "pkg_storage_rbac" {
   source  = "libre-devops/role-assignment/azurerm"
-  version = "~> 4.0"
+  version = "~> 5.0"
 
   role_assignments = {
     pkg-blob-contributor = {
@@ -292,7 +292,7 @@ data "azurerm_storage_account_blob_container_sas" "packages" {
 # is generated and vaulted by the key-vault-secrets module.
 module "windows_vm" {
   source  = "libre-devops/windows-vm/azurerm"
-  version = "~> 4.0"
+  version = "~> 5.0"
 
   resource_group_id = module.rg.ids[local.rg_name]
   location          = local.location
@@ -313,7 +313,7 @@ module "windows_vm" {
 # module (its private half is vaulted, never surfaced here).
 module "linux_vm" {
   source  = "libre-devops/linux-vm/azurerm"
-  version = "~> 4.0"
+  version = "~> 5.0"
 
   resource_group_id = module.rg.ids[local.rg_name]
   location          = local.location

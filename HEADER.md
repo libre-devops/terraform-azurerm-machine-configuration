@@ -54,7 +54,8 @@ and Arc enabled servers.
 
 ```hcl
 module "machine_configuration" {
-  source = "libre-devops/machine-configuration/azurerm"
+  source  = "libre-devops/machine-configuration/azurerm"
+  version = "~> 5.0"
 
   # Onboard a VM (install the Guest Configuration extension).
   guest_configuration_extensions = {
@@ -76,6 +77,16 @@ module "machine_configuration" {
   }
 }
 ```
+
+## Upgrading from 4.x
+
+This release needs azurerm `>= 5.0.0, < 6.0.0`. azurerm 5 registers no resource providers by
+default, so the calling stack's provider block should list what it needs, for example
+`resource_providers_to_register = ["Microsoft.Compute", "Microsoft.GuestConfiguration",
+"Microsoft.PolicyInsights"]`, plus whatever the VMs themselves need.
+
+No input changes: azurerm 5 changed nothing in the extension, Guest Configuration assignment,
+policy assignment and role assignment resources this module manages.
 
 ## Examples
 

@@ -51,7 +51,7 @@ locals {
   package_container = "packages"
   iis_blob          = "iis-hardening.zip"
   nginx_blob        = "nginx-hardening.zip"
-  pkg_sa_name       = "stldo${var.loc}mc${random_string.pkg.result}"
+  pkg_sa_name       = "stldo${var.loc}mc${substr(sha1(data.azurerm_client_config.current.subscription_id), 0, 8)}"
   pkg_blob_base     = "${module.package_storage.primary_blob_endpoints[local.pkg_sa_name]}${local.package_container}"
   iis_content_uri   = "${local.pkg_blob_base}/${local.iis_blob}${data.azurerm_storage_account_blob_container_sas.packages.sas}"
   nginx_content_uri = "${local.pkg_blob_base}/${local.nginx_blob}${data.azurerm_storage_account_blob_container_sas.packages.sas}"
@@ -63,7 +63,7 @@ locals {
     var.iis_package_hash != "" ? {
       iis_hardening = {
         name               = "IISHardening"
-        virtual_machine_id = module.windows_vm.virtual_machine_ids[local.win_name]
+        virtual_machine_id = module.windows_vm.ids[local.win_name]
         location           = local.location
         assignment_type    = "ApplyAndAutoCorrect"
         content_uri        = local.iis_content_uri
@@ -74,7 +74,7 @@ locals {
     var.nginx_package_hash != "" ? {
       nginx_hardening = {
         name               = "NginxHardening"
-        virtual_machine_id = module.linux_vm.virtual_machine_ids[local.lnx_name]
+        virtual_machine_id = module.linux_vm.ids[local.lnx_name]
         location           = local.location
         assignment_type    = "ApplyAndAutoCorrect"
         content_uri        = local.nginx_content_uri
@@ -98,7 +98,7 @@ module "tags" {
 
 module "rg" {
   source  = "libre-devops/rg/azurerm"
-  version = "~> 4.0"
+  version = "~> 5.0"
 
   resource_groups = [{ name = local.rg_name, location = local.location, tags = module.tags.tags }]
 }
@@ -121,7 +121,7 @@ module "subnet_calculator" {
 
 module "network" {
   source  = "libre-devops/network/azurerm"
-  version = "~> 4.0"
+  version = "~> 5.0"
 
   resource_group_id = module.rg.ids[local.rg_name]
   location          = local.location
@@ -145,7 +145,7 @@ module "network" {
 # inbound is opened: Machine Configuration is agent driven and outbound only.
 module "nsg" {
   source  = "libre-devops/nsg/azurerm"
-  version = "~> 4.0"
+  version = "~> 5.0"
 
   resource_group_id = module.rg.ids[local.rg_name]
   location          = local.location
@@ -164,7 +164,7 @@ module "nsg" {
 # vault stays firewalled and lets the action do the allow-list dance.
 module "keyvault" {
   source  = "libre-devops/keyvault/azurerm"
-  version = "~> 4.0"
+  version = "~> 5.0"
 
   resource_group_id = module.rg.ids[local.rg_name]
   location          = local.location
@@ -181,7 +181,7 @@ module "keyvault" {
 # Grant the applier data-plane write access to the vault via the role-assignment module.
 module "kv_rbac" {
   source  = "libre-devops/role-assignment/azurerm"
-  version = "~> 4.0"
+  version = "~> 5.0"
 
   role_assignments = {
     kv-secrets-officer = {
@@ -209,7 +209,7 @@ resource "random_password" "win_admin" {
 
 module "keyvault_secret" {
   source  = "libre-devops/keyvault-secret/azurerm"
-  version = "~> 4.0"
+  version = "~> 5.0"
 
   key_vault_id = module.keyvault.ids[local.kv_name]
 
@@ -226,7 +226,7 @@ module "keyvault_secret" {
 # Generate and vault the Linux SSH key pair (the private half is written to the vault, never surfaced).
 module "ssh_key" {
   source  = "libre-devops/ssh-key/azurerm"
-  version = "~> 4.0"
+  version = "~> 5.0"
 
   resource_group_id = module.rg.ids[local.rg_name]
   location          = local.location
@@ -245,20 +245,13 @@ module "ssh_key" {
 # deny by default network rules). The VM subnet reaches it over the Microsoft.Storage service endpoint
 # (network), and a read only container SAS in the content URI authorises the download (authz); no
 # public blob access. The per-VM assignment resource has no identity argument, so a SAS is the private
-# option here (managed identity download is only wireable on the policy-definition path). The random
-# suffix keeps the globally unique account name from colliding; CI uploads the .zips after apply
-# through the storage firewall dance. Torn down with the resource group.
-resource "random_string" "pkg" {
-  length  = 8
-  lower   = true
-  upper   = false
-  numeric = true
-  special = false
-}
-
+# option here (managed identity download is only wireable on the policy-definition path). The account
+# name suffix is hashed from the subscription id: globally unique enough while staying known at plan
+# (a random_string result is unknown at plan and would poison the storage_accounts for_each keys).
+# CI uploads the .zips after apply through the storage firewall dance. Torn down with the resource group.
 module "package_storage" {
   source  = "libre-devops/storage-account/azurerm"
-  version = "~> 4.0"
+  version = "~> 5.0"
 
   resource_group_id = module.rg.ids[local.rg_name]
   location          = local.location
@@ -273,6 +266,23 @@ module "package_storage" {
         bypass                     = ["AzureServices"]
         virtual_network_subnet_ids = [module.network.subnet_ids[local.subnet_name]]
       }
+    }
+  }
+}
+
+# The CI runner uploads the built .zip packages post-apply with az (auth-mode login), which needs a
+# data-plane role on the account alongside the temporary IP allow-list the upload step adds (the
+# storage firewall dance); management-plane roles alone cannot write blobs.
+module "pkg_storage_rbac" {
+  source  = "libre-devops/role-assignment/azurerm"
+  version = "~> 5.0"
+
+  role_assignments = {
+    pkg-blob-contributor = {
+      scope                            = module.package_storage.ids[local.pkg_sa_name]
+      principal_ids                    = [data.azurerm_client_config.current.object_id]
+      role_names                       = ["Storage Blob Data Contributor"]
+      skip_service_principal_aad_check = true
     }
   }
 }
@@ -308,7 +318,7 @@ data "azurerm_storage_account_blob_container_sas" "packages" {
 # is generated and vaulted by the key-vault-secrets module.
 module "windows_vm" {
   source  = "libre-devops/windows-vm/azurerm"
-  version = "~> 4.0"
+  version = "~> 5.0"
 
   resource_group_id = module.rg.ids[local.rg_name]
   location          = local.location
@@ -329,7 +339,7 @@ module "windows_vm" {
 # module (its private half is vaulted, never surfaced here).
 module "linux_vm" {
   source  = "libre-devops/linux-vm/azurerm"
-  version = "~> 4.0"
+  version = "~> 5.0"
 
   resource_group_id = module.rg.ids[local.rg_name]
   location          = local.location
@@ -355,11 +365,11 @@ module "machine_configuration" {
 
   guest_configuration_extensions = {
     AzurePolicyforWindows = {
-      virtual_machine_id = module.windows_vm.virtual_machine_ids[local.win_name]
+      virtual_machine_id = module.windows_vm.ids[local.win_name]
       os_type            = "Windows"
     }
     AzurePolicyforLinux = {
-      virtual_machine_id = module.linux_vm.virtual_machine_ids[local.lnx_name]
+      virtual_machine_id = module.linux_vm.ids[local.lnx_name]
       os_type            = "Linux"
     }
   }
@@ -388,45 +398,45 @@ module "machine_configuration" {
 ## Requirements
 
 | Name | Version |
-|------|---------|
-| <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) | >= 1.9.0, < 2.0.0 |
-| <a name="requirement_azurerm"></a> [azurerm](#requirement\_azurerm) | >= 4.0.0, < 5.0.0 |
+| ---- | ------- |
+| <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) | >= 1.17.0, < 2.0.0 |
+| <a name="requirement_azurerm"></a> [azurerm](#requirement\_azurerm) | >= 5.0.0, < 6.0.0 |
 | <a name="requirement_random"></a> [random](#requirement\_random) | >= 3.0.0, < 4.0.0 |
 | <a name="requirement_time"></a> [time](#requirement\_time) | >= 0.9.0, < 1.0.0 |
 
 ## Providers
 
 | Name | Version |
-|------|---------|
-| <a name="provider_azurerm"></a> [azurerm](#provider\_azurerm) | >= 4.0.0, < 5.0.0 |
+| ---- | ------- |
+| <a name="provider_azurerm"></a> [azurerm](#provider\_azurerm) | >= 5.0.0, < 6.0.0 |
 | <a name="provider_random"></a> [random](#provider\_random) | >= 3.0.0, < 4.0.0 |
 | <a name="provider_time"></a> [time](#provider\_time) | >= 0.9.0, < 1.0.0 |
 
 ## Modules
 
 | Name | Source | Version |
-|------|--------|---------|
-| <a name="module_keyvault"></a> [keyvault](#module\_keyvault) | libre-devops/keyvault/azurerm | ~> 4.0 |
-| <a name="module_keyvault_secret"></a> [keyvault\_secret](#module\_keyvault\_secret) | libre-devops/keyvault-secret/azurerm | ~> 4.0 |
-| <a name="module_kv_rbac"></a> [kv\_rbac](#module\_kv\_rbac) | libre-devops/role-assignment/azurerm | ~> 4.0 |
-| <a name="module_linux_vm"></a> [linux\_vm](#module\_linux\_vm) | libre-devops/linux-vm/azurerm | ~> 4.0 |
+| ---- | ------ | ------- |
+| <a name="module_keyvault"></a> [keyvault](#module\_keyvault) | libre-devops/keyvault/azurerm | ~> 5.0 |
+| <a name="module_keyvault_secret"></a> [keyvault\_secret](#module\_keyvault\_secret) | libre-devops/keyvault-secret/azurerm | ~> 5.0 |
+| <a name="module_kv_rbac"></a> [kv\_rbac](#module\_kv\_rbac) | libre-devops/role-assignment/azurerm | ~> 5.0 |
+| <a name="module_linux_vm"></a> [linux\_vm](#module\_linux\_vm) | libre-devops/linux-vm/azurerm | ~> 5.0 |
 | <a name="module_machine_configuration"></a> [machine\_configuration](#module\_machine\_configuration) | ../../ | n/a |
-| <a name="module_network"></a> [network](#module\_network) | libre-devops/network/azurerm | ~> 4.0 |
-| <a name="module_nsg"></a> [nsg](#module\_nsg) | libre-devops/nsg/azurerm | ~> 4.0 |
-| <a name="module_package_storage"></a> [package\_storage](#module\_package\_storage) | libre-devops/storage-account/azurerm | ~> 4.0 |
-| <a name="module_rg"></a> [rg](#module\_rg) | libre-devops/rg/azurerm | ~> 4.0 |
-| <a name="module_ssh_key"></a> [ssh\_key](#module\_ssh\_key) | libre-devops/ssh-key/azurerm | ~> 4.0 |
+| <a name="module_network"></a> [network](#module\_network) | libre-devops/network/azurerm | ~> 5.0 |
+| <a name="module_nsg"></a> [nsg](#module\_nsg) | libre-devops/nsg/azurerm | ~> 5.0 |
+| <a name="module_package_storage"></a> [package\_storage](#module\_package\_storage) | libre-devops/storage-account/azurerm | ~> 5.0 |
+| <a name="module_pkg_storage_rbac"></a> [pkg\_storage\_rbac](#module\_pkg\_storage\_rbac) | libre-devops/role-assignment/azurerm | ~> 5.0 |
+| <a name="module_rg"></a> [rg](#module\_rg) | libre-devops/rg/azurerm | ~> 5.0 |
+| <a name="module_ssh_key"></a> [ssh\_key](#module\_ssh\_key) | libre-devops/ssh-key/azurerm | ~> 5.0 |
 | <a name="module_subnet_calculator"></a> [subnet\_calculator](#module\_subnet\_calculator) | libre-devops/subnet-calculator/azurerm | ~> 4.0 |
 | <a name="module_tags"></a> [tags](#module\_tags) | libre-devops/tags/azurerm | ~> 4.0 |
-| <a name="module_windows_vm"></a> [windows\_vm](#module\_windows\_vm) | libre-devops/windows-vm/azurerm | ~> 4.0 |
+| <a name="module_windows_vm"></a> [windows\_vm](#module\_windows\_vm) | libre-devops/windows-vm/azurerm | ~> 5.0 |
 
 ## Resources
 
 | Name | Type |
-|------|------|
+| ---- | ---- |
 | [azurerm_storage_container.packages](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/resources/storage_container) | resource |
 | [random_password.win_admin](https://registry.terraform.io/providers/hashicorp/random/latest/docs/resources/password) | resource |
-| [random_string.pkg](https://registry.terraform.io/providers/hashicorp/random/latest/docs/resources/string) | resource |
 | [time_sleep.kv_rbac_propagation](https://registry.terraform.io/providers/hashicorp/time/latest/docs/resources/sleep) | resource |
 | [azurerm_client_config.current](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/data-sources/client_config) | data source |
 | [azurerm_storage_account_blob_container_sas.packages](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/data-sources/storage_account_blob_container_sas) | data source |
@@ -434,7 +444,7 @@ module "machine_configuration" {
 ## Inputs
 
 | Name | Description | Type | Default | Required |
-|------|-------------|------|---------|:--------:|
+| ---- | ----------- | ---- | ------- | :------: |
 | <a name="input_deployed_branch"></a> [deployed\_branch](#input\_deployed\_branch) | Git branch the deployment came from. Auto-filled in CI from TF\_VAR\_deployed\_branch. | `string` | `""` | no |
 | <a name="input_deployed_repo"></a> [deployed\_repo](#input\_deployed\_repo) | Repository URL the deployment came from. Auto-filled in CI from TF\_VAR\_deployed\_repo. | `string` | `""` | no |
 | <a name="input_iis_package_hash"></a> [iis\_package\_hash](#input\_iis\_package\_hash) | UPPERCASE SHA256 of the IIS hardening package .zip. Empty disables the IIS assignment. | `string` | `""` | no |
@@ -446,7 +456,7 @@ module "machine_configuration" {
 ## Outputs
 
 | Name | Description |
-|------|-------------|
+| ---- | ----------- |
 | <a name="output_guest_configuration_extensions"></a> [guest\_configuration\_extensions](#output\_guest\_configuration\_extensions) | The Guest Configuration extensions installed on the Windows and Linux VMs. |
 | <a name="output_machine_configuration_assignments"></a> [machine\_configuration\_assignments](#output\_machine\_configuration\_assignments) | The per machine (custom package) assignments, when the package coordinates were supplied. |
 | <a name="output_package_blobs"></a> [package\_blobs](#output\_package\_blobs) | Map of package key to the blob name CI should upload the built .zip as. |

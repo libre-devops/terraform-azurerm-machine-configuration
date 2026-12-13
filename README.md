@@ -54,7 +54,8 @@ and Arc enabled servers.
 
 ```hcl
 module "machine_configuration" {
-  source = "libre-devops/machine-configuration/azurerm"
+  source  = "libre-devops/machine-configuration/azurerm"
+  version = "~> 5.0"
 
   # Onboard a VM (install the Guest Configuration extension).
   guest_configuration_extensions = {
@@ -76,6 +77,16 @@ module "machine_configuration" {
   }
 }
 ```
+
+## Upgrading from 4.x
+
+This release needs azurerm `>= 5.0.0, < 6.0.0`. azurerm 5 registers no resource providers by
+default, so the calling stack's provider block should list what it needs, for example
+`resource_providers_to_register = ["Microsoft.Compute", "Microsoft.GuestConfiguration",
+"Microsoft.PolicyInsights"]`, plus whatever the VMs themselves need.
+
+No input changes: azurerm 5 changed nothing in the extension, Guest Configuration assignment,
+policy assignment and role assignment resources this module manages.
 
 ## Examples
 
@@ -123,15 +134,15 @@ The Requirements, Providers, Inputs, Outputs, and Resources below are generated 
 ## Requirements
 
 | Name | Version |
-|------|---------|
-| <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) | >= 1.9.0, < 2.0.0 |
-| <a name="requirement_azurerm"></a> [azurerm](#requirement\_azurerm) | >= 4.0.0, < 5.0.0 |
+| ---- | ------- |
+| <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) | >= 1.17.0, < 2.0.0 |
+| <a name="requirement_azurerm"></a> [azurerm](#requirement\_azurerm) | >= 5.0.0, < 6.0.0 |
 
 ## Providers
 
 | Name | Version |
-|------|---------|
-| <a name="provider_azurerm"></a> [azurerm](#provider\_azurerm) | >= 4.0.0, < 5.0.0 |
+| ---- | ------- |
+| <a name="provider_azurerm"></a> [azurerm](#provider\_azurerm) | >= 5.0.0, < 6.0.0 |
 
 ## Modules
 
@@ -140,7 +151,7 @@ No modules.
 ## Resources
 
 | Name | Type |
-|------|------|
+| ---- | ---- |
 | [azurerm_management_group_policy_assignment.this](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/resources/management_group_policy_assignment) | resource |
 | [azurerm_policy_virtual_machine_configuration_assignment.this](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/resources/policy_virtual_machine_configuration_assignment) | resource |
 | [azurerm_resource_group_policy_assignment.this](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/resources/resource_group_policy_assignment) | resource |
@@ -151,7 +162,7 @@ No modules.
 ## Inputs
 
 | Name | Description | Type | Default | Required |
-|------|-------------|------|---------|:--------:|
+| ---- | ----------- | ---- | ------- | :------: |
 | <a name="input_guest_configuration_extensions"></a> [guest\_configuration\_extensions](#input\_guest\_configuration\_extensions) | Guest Configuration VM extensions to install, keyed by a stable name. Installing the<br/>extension is the onboarding step: a per machine configuration assignment will not execute<br/>until the extension is present on the virtual machine, and the virtual machine must carry a<br/>system assigned identity so the platform can report and remediate. Set os\_type to Windows or<br/>Linux; the module picks the correct publisher and type per OS when they are not overridden. | <pre>map(object({<br/>    virtual_machine_id         = string<br/>    os_type                    = string<br/>    type_handler_version       = optional(string)<br/>    auto_upgrade_minor_version = optional(bool, true)<br/>    automatic_upgrade_enabled  = optional(bool, true)<br/>    settings                   = optional(string)<br/>    protected_settings         = optional(string)<br/>    tags                       = optional(map(string))<br/>  }))</pre> | `{}` | no |
 | <a name="input_machine_configuration_assignments"></a> [machine\_configuration\_assignments](#input\_machine\_configuration\_assignments) | Per machine (guest configuration) assignments, keyed by a stable name. Onboard a specific<br/>virtual machine to a built in baseline (for example AzureWindowsBaseline or AzureLinuxBaseline,<br/>leaving content\_uri and content\_hash unset) or to a custom DSC package (both content\_uri and<br/>content\_hash required; content\_hash is the UPPERCASE SHA256 of the .zip; the service requires a<br/>version for custom packages, so the module defaults it to 1.0.0 when unset). assignment\_type<br/>defaults to Audit (the safe default); ApplyAndAutoCorrect enforces continuously. The referenced<br/>virtual machine must already carry the Guest Configuration extension (see<br/>guest\_configuration\_extensions) and a system assigned identity. | <pre>map(object({<br/>    name               = string<br/>    virtual_machine_id = string<br/>    location           = string<br/>    assignment_type    = optional(string, "Audit")<br/>    version            = optional(string)<br/>    content_uri        = optional(string)<br/>    content_hash       = optional(string)<br/>    parameters         = optional(map(string), {})<br/>  }))</pre> | `{}` | no |
 | <a name="input_policy_assignments"></a> [policy\_assignments](#input\_policy\_assignments) | Scoped Guest Configuration policy assignments, keyed by a stable name: the fleet wide way to<br/>audit or enforce baselines across every machine in a resource group, subscription or management<br/>group. Point each entry at the curated built in catalog with builtin (for example linux\_cis,<br/>windows\_cis, linux\_compute\_baseline, windows\_compute\_baseline, prereq\_system\_assigned), or set<br/>policy\_definition\_id / policy\_set\_definition\_id explicitly. Catalog definitions with required<br/>parameters are defaulted by the module (linux\_cis: BaselineSettings, an empty string, the stock<br/>CIS baseline); anything in parameters overrides the default per key. enforcement\_mode defaults to Default;<br/>set it to DoNotEnforce for report only. A system assigned identity plus remediation role grants<br/>are wired for definitions that deploy (DeployIfNotExists). | <pre>map(object({<br/>    display_name             = string<br/>    description              = optional(string)<br/>    scope_type               = string<br/>    scope_id                 = string<br/>    location                 = string<br/>    builtin                  = optional(string)<br/>    policy_definition_id     = optional(string)<br/>    policy_set_definition_id = optional(string)<br/>    parameters               = optional(any)<br/>    enforcement_mode         = optional(string, "Default")<br/>    not_scopes               = optional(list(string), [])<br/>    identity_type            = optional(string, "SystemAssigned")<br/>    identity_ids             = optional(list(string), [])<br/><br/>    remediation_role_definition_ids = optional(list(string), [])<br/>    remediation_role_scope          = optional(string)<br/>  }))</pre> | `{}` | no |
@@ -159,7 +170,7 @@ No modules.
 ## Outputs
 
 | Name | Description |
-|------|-------------|
+| ---- | ----------- |
 | <a name="output_builtin_catalog"></a> [builtin\_catalog](#output\_builtin\_catalog) | Curated map of friendly key to built in Guest Configuration definition/initiative id. Reference a key via policy\_assignments[*].builtin, or read the id directly. |
 | <a name="output_builtin_catalog_keys"></a> [builtin\_catalog\_keys](#output\_builtin\_catalog\_keys) | The valid keys of builtin\_catalog (the accepted values for policy\_assignments[*].builtin). |
 | <a name="output_guest_configuration_extension_ids_zipmap"></a> [guest\_configuration\_extension\_ids\_zipmap](#output\_guest\_configuration\_extension\_ids\_zipmap) | Map of extension key to { name, id } for easy composition. |
