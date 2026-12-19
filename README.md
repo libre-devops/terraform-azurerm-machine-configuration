@@ -1,10 +1,4 @@
 <!--
-  This is the template for every Libre DevOps Terraform module. When you create a module from it:
-    - replace the title, tagline, and the CI workflow / repo name in the badge URLs
-    - replace the resources in main.tf, and the variables, outputs, and examples to match
-    - run `just docs` (or Sort-LdoTerraform.ps1) to regenerate the section between the markers
--->
-<!--
   Keep the title and badges OUTSIDE the centered <div>: the Terraform Registry's markdown renderer
   does not parse markdown inside an HTML block, so a # heading or [![badge]] in the div renders as
   literal text on the registry. Only the logo (HTML) goes in the div.
@@ -34,7 +28,7 @@ and Arc enabled servers.
 
 ---
 
-## What it does
+## Overview
 
 - **Onboarding.** Installs the Guest Configuration extension (`AzurePolicyforWindows` /
   `AzurePolicyforLinux`) on the VMs you name, so per machine assignments actually execute. The VM
@@ -47,8 +41,11 @@ and Arc enabled servers.
   UPPERCASE SHA256 `content_hash`) and choose `Audit`, `ApplyAndMonitor`, or `ApplyAndAutoCorrect`.
   Build the packages with the `LibreDevOpsHelpers` Machine Configuration helpers (which wrap the
   `GuestConfiguration` PowerShell module), as the `complete` example and CI do.
-- **Remediation wiring.** Assignments that deploy (`DeployIfNotExists`) get a system assigned
-  identity and the role grants they need.
+- **Remediation wiring.** Each policy assignment gets a system-assigned identity unless its
+  `identity` says otherwise (`{ type = "None" }`, or `UserAssigned` with `identity_ids`; a policy
+  assignment takes one type, so `"SystemAssigned, UserAssigned"` is refused).
+  `remediation_role_definition_ids` grants that identity the roles a `DeployIfNotExists` definition
+  needs.
 
 ## Usage
 
@@ -77,6 +74,51 @@ module "machine_configuration" {
   }
 }
 ```
+
+## Upgrading from 5.0.x to 5.1.0
+
+Each entry in `policy_assignments` takes the standard `identity` object in place of `identity_type`
+and `identity_ids`. An assignment that set neither plans no change: unset still means
+SystemAssigned. A call that still sets `identity_type` or `identity_ids` fails at plan with a message
+that names `identity`, rather than having the keys dropped.
+
+Before:
+
+```hcl
+policy_assignments = {
+  "mc-lnx-cis" = {
+    display_name  = "Linux CIS baseline"
+    scope_type    = "resource_group"
+    scope_id      = module.rg.ids["rg-ldo-uks-dev-01"]
+    location      = "uksouth"
+    builtin       = "linux_cis"
+    identity_type = "UserAssigned"
+    identity_ids  = [module.user_assigned_managed_identity.ids["uid-ldo-uks-dev-01"]]
+  }
+}
+```
+
+After:
+
+```hcl
+policy_assignments = {
+  "mc-lnx-cis" = {
+    display_name = "Linux CIS baseline"
+    scope_type   = "resource_group"
+    scope_id     = module.rg.ids["rg-ldo-uks-dev-01"]
+    location     = "uksouth"
+    builtin      = "linux_cis"
+    identity = {
+      type         = "UserAssigned"
+      identity_ids = [module.user_assigned_managed_identity.ids["uid-ldo-uks-dev-01"]]
+    }
+  }
+}
+```
+
+`identity_type = "None"` becomes `identity = { type = "None" }`, and `identity_type =
+"SystemAssigned"` is removed (it is the default). Role grants from
+`remediation_role_definition_ids` and the `policy_assignment_principal_ids` output are unchanged.
 
 ## Upgrading from 4.x
 
@@ -165,7 +207,7 @@ No modules.
 | ---- | ----------- | ---- | ------- | :------: |
 | <a name="input_guest_configuration_extensions"></a> [guest\_configuration\_extensions](#input\_guest\_configuration\_extensions) | Guest Configuration VM extensions to install, keyed by a stable name. Installing the<br/>extension is the onboarding step: a per machine configuration assignment will not execute<br/>until the extension is present on the virtual machine, and the virtual machine must carry a<br/>system assigned identity so the platform can report and remediate. Set os\_type to Windows or<br/>Linux; the module picks the correct publisher and type per OS when they are not overridden. | <pre>map(object({<br/>    virtual_machine_id         = string<br/>    os_type                    = string<br/>    type_handler_version       = optional(string)<br/>    auto_upgrade_minor_version = optional(bool, true)<br/>    automatic_upgrade_enabled  = optional(bool, true)<br/>    settings                   = optional(string)<br/>    protected_settings         = optional(string)<br/>    tags                       = optional(map(string))<br/>  }))</pre> | `{}` | no |
 | <a name="input_machine_configuration_assignments"></a> [machine\_configuration\_assignments](#input\_machine\_configuration\_assignments) | Per machine (guest configuration) assignments, keyed by a stable name. Onboard a specific<br/>virtual machine to a built in baseline (for example AzureWindowsBaseline or AzureLinuxBaseline,<br/>leaving content\_uri and content\_hash unset) or to a custom DSC package (both content\_uri and<br/>content\_hash required; content\_hash is the UPPERCASE SHA256 of the .zip; the service requires a<br/>version for custom packages, so the module defaults it to 1.0.0 when unset). assignment\_type<br/>defaults to Audit (the safe default); ApplyAndAutoCorrect enforces continuously. The referenced<br/>virtual machine must already carry the Guest Configuration extension (see<br/>guest\_configuration\_extensions) and a system assigned identity. | <pre>map(object({<br/>    name               = string<br/>    virtual_machine_id = string<br/>    location           = string<br/>    assignment_type    = optional(string, "Audit")<br/>    version            = optional(string)<br/>    content_uri        = optional(string)<br/>    content_hash       = optional(string)<br/>    parameters         = optional(map(string), {})<br/>  }))</pre> | `{}` | no |
-| <a name="input_policy_assignments"></a> [policy\_assignments](#input\_policy\_assignments) | Scoped Guest Configuration policy assignments, keyed by a stable name: the fleet wide way to<br/>audit or enforce baselines across every machine in a resource group, subscription or management<br/>group. Point each entry at the curated built in catalog with builtin (for example linux\_cis,<br/>windows\_cis, linux\_compute\_baseline, windows\_compute\_baseline, prereq\_system\_assigned), or set<br/>policy\_definition\_id / policy\_set\_definition\_id explicitly. Catalog definitions with required<br/>parameters are defaulted by the module (linux\_cis: BaselineSettings, an empty string, the stock<br/>CIS baseline); anything in parameters overrides the default per key. enforcement\_mode defaults to Default;<br/>set it to DoNotEnforce for report only. A system assigned identity plus remediation role grants<br/>are wired for definitions that deploy (DeployIfNotExists). | <pre>map(object({<br/>    display_name             = string<br/>    description              = optional(string)<br/>    scope_type               = string<br/>    scope_id                 = string<br/>    location                 = string<br/>    builtin                  = optional(string)<br/>    policy_definition_id     = optional(string)<br/>    policy_set_definition_id = optional(string)<br/>    parameters               = optional(any)<br/>    enforcement_mode         = optional(string, "Default")<br/>    not_scopes               = optional(list(string), [])<br/>    identity_type            = optional(string, "SystemAssigned")<br/>    identity_ids             = optional(list(string), [])<br/><br/>    remediation_role_definition_ids = optional(list(string), [])<br/>    remediation_role_scope          = optional(string)<br/>  }))</pre> | `{}` | no |
+| <a name="input_policy_assignments"></a> [policy\_assignments](#input\_policy\_assignments) | Scoped Guest Configuration policy assignments, keyed by a stable name: the fleet wide way to<br/>audit or enforce baselines across every machine in a resource group, subscription or management<br/>group. Point each entry at the curated built in catalog with builtin (for example linux\_cis,<br/>windows\_cis, linux\_compute\_baseline, windows\_compute\_baseline, prereq\_system\_assigned), or set<br/>policy\_definition\_id / policy\_set\_definition\_id explicitly. Catalog definitions with required<br/>parameters are defaulted by the module (linux\_cis: BaselineSettings, an empty string, the stock<br/>CIS baseline); anything in parameters overrides the default per key. enforcement\_mode defaults to Default;<br/>set it to DoNotEnforce for report only. identity: leave it unset for a system-assigned<br/>identity; { type = "None" } gives the assignment no identity; UserAssigned takes identity\_ids.<br/>A policy assignment takes one identity type, so "SystemAssigned, UserAssigned" is refused.<br/>remediation\_role\_definition\_ids grants the assignment's identity the roles a definition that<br/>deploys (DeployIfNotExists) needs. | <pre>map(object({<br/>    display_name             = string<br/>    description              = optional(string)<br/>    scope_type               = string<br/>    scope_id                 = string<br/>    location                 = string<br/>    builtin                  = optional(string)<br/>    policy_definition_id     = optional(string)<br/>    policy_set_definition_id = optional(string)<br/>    parameters               = optional(any)<br/>    enforcement_mode         = optional(string, "Default")<br/>    not_scopes               = optional(list(string), [])<br/><br/>    # Identity. Unset means SystemAssigned; type "None" means no identity.<br/>    identity = optional(object({<br/>      type         = string<br/>      identity_ids = optional(list(string))<br/>    }))<br/><br/>    # Replaced in 5.1.0 by identity. Kept only so that a 5.0.x value fails loudly: Terraform drops<br/>    # undeclared keys without a word, which would give the assignment the default identity.<br/>    identity_type = optional(string)<br/>    identity_ids  = optional(list(string))<br/><br/>    remediation_role_definition_ids = optional(list(string), [])<br/>    remediation_role_scope          = optional(string)<br/>  }))</pre> | `{}` | no |
 
 ## Outputs
 

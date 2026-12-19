@@ -144,3 +144,229 @@ run "rejects_lowercase_content_hash" {
 
   expect_failures = [var.machine_configuration_assignments]
 }
+
+# An assignment that sets no identity gets a system-assigned one, as it did with identity_type.
+run "identity_defaults_to_system_assigned" {
+  command = plan
+
+  variables {
+    policy_assignments = {
+      lnx = {
+        display_name = "Linux compute baseline"
+        scope_type   = "subscription"
+        scope_id     = "/subscriptions/00000000-0000-0000-0000-000000000000"
+        location     = "uksouth"
+        builtin      = "linux_compute_baseline"
+      }
+    }
+  }
+
+  assert {
+    condition = (
+      azurerm_subscription_policy_assignment.this["lnx"].identity[0].type == "SystemAssigned" &&
+      azurerm_subscription_policy_assignment.this["lnx"].identity[0].identity_ids == null
+    )
+    error_message = "An assignment with no identity set should get a system-assigned identity and no identity ids."
+  }
+}
+
+# identity = { type = "None" } leaves the block out: azurerm removes an identity the assignment has.
+run "identity_none_gives_no_identity" {
+  command = plan
+
+  variables {
+    policy_assignments = {
+      lnx = {
+        display_name = "Linux compute baseline"
+        scope_type   = "subscription"
+        scope_id     = "/subscriptions/00000000-0000-0000-0000-000000000000"
+        location     = "uksouth"
+        builtin      = "linux_compute_baseline"
+        identity     = { type = "None" }
+      }
+    }
+  }
+
+  assert {
+    condition     = length(azurerm_subscription_policy_assignment.this["lnx"].identity) == 0
+    error_message = "identity = { type = \"None\" } should leave the identity block out, so azurerm removes the identity."
+  }
+}
+
+# A user-assigned identity passes through with its ids.
+run "identity_user_assigned_passes_through" {
+  command = plan
+
+  variables {
+    policy_assignments = {
+      lnx = {
+        display_name = "Linux compute baseline"
+        scope_type   = "subscription"
+        scope_id     = "/subscriptions/00000000-0000-0000-0000-000000000000"
+        location     = "uksouth"
+        builtin      = "linux_compute_baseline"
+        identity = {
+          type         = "UserAssigned"
+          identity_ids = ["/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-ldo-uks-tst-mc/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-ldo-uks-tst-mc"]
+        }
+      }
+    }
+  }
+
+  assert {
+    condition = (
+      azurerm_subscription_policy_assignment.this["lnx"].identity[0].type == "UserAssigned" &&
+      azurerm_subscription_policy_assignment.this["lnx"].identity[0].identity_ids == toset(["/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-ldo-uks-tst-mc/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-ldo-uks-tst-mc"])
+    )
+    error_message = "A user-assigned identity should pass through with its ids."
+  }
+}
+
+# Validation: a policy assignment takes one identity type; azurerm refuses both at once.
+run "rejects_system_and_user_assigned" {
+  command = plan
+
+  variables {
+    policy_assignments = {
+      lnx = {
+        display_name = "Linux compute baseline"
+        scope_type   = "subscription"
+        scope_id     = "/subscriptions/00000000-0000-0000-0000-000000000000"
+        location     = "uksouth"
+        builtin      = "linux_compute_baseline"
+        identity = {
+          type         = "SystemAssigned, UserAssigned"
+          identity_ids = ["/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-ldo-uks-tst-mc/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-ldo-uks-tst-mc"]
+        }
+      }
+    }
+  }
+
+  expect_failures = [var.policy_assignments]
+}
+
+# Validation: UserAssigned needs identity_ids.
+run "rejects_user_assigned_without_ids" {
+  command = plan
+
+  variables {
+    policy_assignments = {
+      lnx = {
+        display_name = "Linux compute baseline"
+        scope_type   = "subscription"
+        scope_id     = "/subscriptions/00000000-0000-0000-0000-000000000000"
+        location     = "uksouth"
+        builtin      = "linux_compute_baseline"
+        identity     = { type = "UserAssigned" }
+      }
+    }
+  }
+
+  expect_failures = [var.policy_assignments]
+}
+
+# Validation: identity_ids is refused on a SystemAssigned identity.
+run "rejects_identity_ids_on_system_assigned" {
+  command = plan
+
+  variables {
+    policy_assignments = {
+      lnx = {
+        display_name = "Linux compute baseline"
+        scope_type   = "subscription"
+        scope_id     = "/subscriptions/00000000-0000-0000-0000-000000000000"
+        location     = "uksouth"
+        builtin      = "linux_compute_baseline"
+        identity = {
+          type         = "SystemAssigned"
+          identity_ids = ["/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-ldo-uks-tst-mc/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-ldo-uks-tst-mc"]
+        }
+      }
+    }
+  }
+
+  expect_failures = [var.policy_assignments]
+}
+
+# Validation: an unknown identity type is refused.
+run "rejects_an_unknown_identity_type" {
+  command = plan
+
+  variables {
+    policy_assignments = {
+      lnx = {
+        display_name = "Linux compute baseline"
+        scope_type   = "subscription"
+        scope_id     = "/subscriptions/00000000-0000-0000-0000-000000000000"
+        location     = "uksouth"
+        builtin      = "linux_compute_baseline"
+        identity     = { type = "Managed" }
+      }
+    }
+  }
+
+  expect_failures = [var.policy_assignments]
+}
+
+# Validation: the 5.0.x identity_type key fails with a message naming identity, rather than being dropped.
+run "rejects_the_old_identity_type" {
+  command = plan
+
+  variables {
+    policy_assignments = {
+      lnx = {
+        display_name  = "Linux compute baseline"
+        scope_type    = "subscription"
+        scope_id      = "/subscriptions/00000000-0000-0000-0000-000000000000"
+        location      = "uksouth"
+        builtin       = "linux_compute_baseline"
+        identity_type = "SystemAssigned"
+      }
+    }
+  }
+
+  expect_failures = [var.policy_assignments]
+}
+
+# Validation: the 5.0.x identity_ids key fails the same way.
+run "rejects_the_old_identity_ids" {
+  command = plan
+
+  variables {
+    policy_assignments = {
+      lnx = {
+        display_name = "Linux compute baseline"
+        scope_type   = "subscription"
+        scope_id     = "/subscriptions/00000000-0000-0000-0000-000000000000"
+        location     = "uksouth"
+        builtin      = "linux_compute_baseline"
+        identity_ids = ["/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-ldo-uks-tst-mc/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-ldo-uks-tst-mc"]
+      }
+    }
+  }
+
+  expect_failures = [var.policy_assignments]
+}
+
+# Remediation grants are unchanged: one per role on the assignment, granted to its identity.
+run "remediation_grants_use_the_assignment_identity" {
+  command = plan
+
+  variables {
+    policy_assignments = {
+      lnx = {
+        display_name                    = "Linux compute baseline"
+        scope_type                      = "subscription"
+        scope_id                        = "/subscriptions/00000000-0000-0000-0000-000000000000"
+        location                        = "uksouth"
+        builtin                         = "linux_compute_baseline"
+        remediation_role_definition_ids = ["/providers/Microsoft.Authorization/roleDefinitions/b24988ac-6180-42a0-ab88-20f7382dd24c"]
+      }
+    }
+  }
+
+  assert {
+    condition     = length(azurerm_role_assignment.remediation) == 1
+    error_message = "remediation_role_definition_ids should still give one role grant per role on the assignment's identity."
+  }
+}

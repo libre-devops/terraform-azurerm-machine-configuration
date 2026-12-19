@@ -97,8 +97,11 @@ variable "policy_assignments" {
     policy_definition_id / policy_set_definition_id explicitly. Catalog definitions with required
     parameters are defaulted by the module (linux_cis: BaselineSettings, an empty string, the stock
     CIS baseline); anything in parameters overrides the default per key. enforcement_mode defaults to Default;
-    set it to DoNotEnforce for report only. A system assigned identity plus remediation role grants
-    are wired for definitions that deploy (DeployIfNotExists).
+    set it to DoNotEnforce for report only. identity: leave it unset for a system-assigned
+    identity; { type = "None" } gives the assignment no identity; UserAssigned takes identity_ids.
+    A policy assignment takes one identity type, so "SystemAssigned, UserAssigned" is refused.
+    remediation_role_definition_ids grants the assignment's identity the roles a definition that
+    deploys (DeployIfNotExists) needs.
   EOT
   type = map(object({
     display_name             = string
@@ -112,8 +115,17 @@ variable "policy_assignments" {
     parameters               = optional(any)
     enforcement_mode         = optional(string, "Default")
     not_scopes               = optional(list(string), [])
-    identity_type            = optional(string, "SystemAssigned")
-    identity_ids             = optional(list(string), [])
+
+    # Identity. Unset means SystemAssigned; type "None" means no identity.
+    identity = optional(object({
+      type         = string
+      identity_ids = optional(list(string))
+    }))
+
+    # Replaced in 5.1.0 by identity. Kept only so that a 5.0.x value fails loudly: Terraform drops
+    # undeclared keys without a word, which would give the assignment the default identity.
+    identity_type = optional(string)
+    identity_ids  = optional(list(string))
 
     remediation_role_definition_ids = optional(list(string), [])
     remediation_role_scope          = optional(string)
@@ -153,10 +165,25 @@ variable "policy_assignments" {
   }
 
   validation {
+    condition     = alltrue([for a in values(var.policy_assignments) : a.identity_type == null && a.identity_ids == null])
+    error_message = "policy_assignments[*].identity_type and identity_ids were replaced in 5.1.0 by identity: use identity = { type = \"UserAssigned\", identity_ids = [...] }, identity = { type = \"None\" }, or leave identity unset for SystemAssigned."
+  }
+
+  # The azurerm policy assignment resources take SystemAssigned or UserAssigned, never both at once.
+  validation {
     condition = alltrue([
       for a in values(var.policy_assignments) :
-      contains(["SystemAssigned", "UserAssigned", "None"], a.identity_type)
+      a.identity == null || contains(["None", "SystemAssigned", "UserAssigned"], try(a.identity.type, ""))
     ])
-    error_message = "Each policy_assignments[*].identity_type must be SystemAssigned, UserAssigned or None."
+    error_message = "identity.type must be None, SystemAssigned or UserAssigned (leave identity unset for SystemAssigned); a policy assignment takes one identity type, not both."
+  }
+
+  validation {
+    condition = alltrue([
+      for a in values(var.policy_assignments) : a.identity == null ? true : (
+        strcontains(try(a.identity.type, ""), "UserAssigned") ? length(coalesce(try(a.identity.identity_ids, null), [])) > 0 : length(coalesce(try(a.identity.identity_ids, null), [])) == 0
+      )
+    ])
+    error_message = "identity_ids is required for a UserAssigned identity type and not allowed for None or SystemAssigned."
   }
 }

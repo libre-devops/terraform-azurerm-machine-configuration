@@ -52,6 +52,14 @@ locals {
     })
   }
 
+  # System-assigned unless the caller says otherwise: identity = { type = "None" } opts out.
+  identities = {
+    for k, a in var.policy_assignments : k => (
+      a.identity == null ? { type = "SystemAssigned", identity_ids = tolist(null) } :
+      a.identity.type == "None" ? null : a.identity
+    )
+  }
+
   rg_assignments  = { for k, a in local.policy_assignments_resolved : k => a if a.scope_type == "resource_group" }
   sub_assignments = { for k, a in local.policy_assignments_resolved : k => a if a.scope_type == "subscription" }
   mg_assignments  = { for k, a in local.policy_assignments_resolved : k => a if a.scope_type == "management_group" }
@@ -133,10 +141,10 @@ resource "azurerm_resource_group_policy_assignment" "this" {
   parameters           = each.value.resolved_parameters != null ? jsonencode(each.value.resolved_parameters) : null
 
   dynamic "identity" {
-    for_each = each.value.identity_type == "None" ? [] : [1]
+    for_each = local.identities[each.key] == null ? [] : [local.identities[each.key]]
     content {
-      type         = each.value.identity_type
-      identity_ids = each.value.identity_type == "UserAssigned" ? each.value.identity_ids : null
+      type         = identity.value.type
+      identity_ids = identity.value.identity_ids
     }
   }
 }
@@ -156,10 +164,10 @@ resource "azurerm_subscription_policy_assignment" "this" {
   parameters           = each.value.resolved_parameters != null ? jsonencode(each.value.resolved_parameters) : null
 
   dynamic "identity" {
-    for_each = each.value.identity_type == "None" ? [] : [1]
+    for_each = local.identities[each.key] == null ? [] : [local.identities[each.key]]
     content {
-      type         = each.value.identity_type
-      identity_ids = each.value.identity_type == "UserAssigned" ? each.value.identity_ids : null
+      type         = identity.value.type
+      identity_ids = identity.value.identity_ids
     }
   }
 }
@@ -179,10 +187,10 @@ resource "azurerm_management_group_policy_assignment" "this" {
   parameters           = each.value.resolved_parameters != null ? jsonencode(each.value.resolved_parameters) : null
 
   dynamic "identity" {
-    for_each = each.value.identity_type == "None" ? [] : [1]
+    for_each = local.identities[each.key] == null ? [] : [local.identities[each.key]]
     content {
-      type         = each.value.identity_type
-      identity_ids = each.value.identity_type == "UserAssigned" ? each.value.identity_ids : null
+      type         = identity.value.type
+      identity_ids = identity.value.identity_ids
     }
   }
 }

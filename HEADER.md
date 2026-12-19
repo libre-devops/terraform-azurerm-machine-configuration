@@ -1,10 +1,4 @@
 <!--
-  This is the template for every Libre DevOps Terraform module. When you create a module from it:
-    - replace the title, tagline, and the CI workflow / repo name in the badge URLs
-    - replace the resources in main.tf, and the variables, outputs, and examples to match
-    - run `just docs` (or Sort-LdoTerraform.ps1) to regenerate the section between the markers
--->
-<!--
   Keep the title and badges OUTSIDE the centered <div>: the Terraform Registry's markdown renderer
   does not parse markdown inside an HTML block, so a # heading or [![badge]] in the div renders as
   literal text on the registry. Only the logo (HTML) goes in the div.
@@ -34,7 +28,7 @@ and Arc enabled servers.
 
 ---
 
-## What it does
+## Overview
 
 - **Onboarding.** Installs the Guest Configuration extension (`AzurePolicyforWindows` /
   `AzurePolicyforLinux`) on the VMs you name, so per machine assignments actually execute. The VM
@@ -47,8 +41,11 @@ and Arc enabled servers.
   UPPERCASE SHA256 `content_hash`) and choose `Audit`, `ApplyAndMonitor`, or `ApplyAndAutoCorrect`.
   Build the packages with the `LibreDevOpsHelpers` Machine Configuration helpers (which wrap the
   `GuestConfiguration` PowerShell module), as the `complete` example and CI do.
-- **Remediation wiring.** Assignments that deploy (`DeployIfNotExists`) get a system assigned
-  identity and the role grants they need.
+- **Remediation wiring.** Each policy assignment gets a system-assigned identity unless its
+  `identity` says otherwise (`{ type = "None" }`, or `UserAssigned` with `identity_ids`; a policy
+  assignment takes one type, so `"SystemAssigned, UserAssigned"` is refused).
+  `remediation_role_definition_ids` grants that identity the roles a `DeployIfNotExists` definition
+  needs.
 
 ## Usage
 
@@ -77,6 +74,51 @@ module "machine_configuration" {
   }
 }
 ```
+
+## Upgrading from 5.0.x to 5.1.0
+
+Each entry in `policy_assignments` takes the standard `identity` object in place of `identity_type`
+and `identity_ids`. An assignment that set neither plans no change: unset still means
+SystemAssigned. A call that still sets `identity_type` or `identity_ids` fails at plan with a message
+that names `identity`, rather than having the keys dropped.
+
+Before:
+
+```hcl
+policy_assignments = {
+  "mc-lnx-cis" = {
+    display_name  = "Linux CIS baseline"
+    scope_type    = "resource_group"
+    scope_id      = module.rg.ids["rg-ldo-uks-dev-01"]
+    location      = "uksouth"
+    builtin       = "linux_cis"
+    identity_type = "UserAssigned"
+    identity_ids  = [module.user_assigned_managed_identity.ids["uid-ldo-uks-dev-01"]]
+  }
+}
+```
+
+After:
+
+```hcl
+policy_assignments = {
+  "mc-lnx-cis" = {
+    display_name = "Linux CIS baseline"
+    scope_type   = "resource_group"
+    scope_id     = module.rg.ids["rg-ldo-uks-dev-01"]
+    location     = "uksouth"
+    builtin      = "linux_cis"
+    identity = {
+      type         = "UserAssigned"
+      identity_ids = [module.user_assigned_managed_identity.ids["uid-ldo-uks-dev-01"]]
+    }
+  }
+}
+```
+
+`identity_type = "None"` becomes `identity = { type = "None" }`, and `identity_type =
+"SystemAssigned"` is removed (it is the default). Role grants from
+`remediation_role_definition_ids` and the `policy_assignment_principal_ids` output are unchanged.
 
 ## Upgrading from 4.x
 
