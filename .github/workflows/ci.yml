@@ -164,7 +164,7 @@ jobs:
       # blobs must be in the container BEFORE any assignment is created or the first download 404s
       # and convergence waits on the slow consistency cadence.
       - name: Plan and apply the example stacks (no custom assignments yet)
-        uses: libre-devops/terraform-azure@3b6488e447065ba997b656b68a13b7a5264e29dc # v1.0.6
+        uses: libre-devops/terraform-azure@ff5486222197655c028c9398ac763d4ae592d8ca # v1.1.0
         with:
           terraform-code-location: examples
           terraform-stack-to-run-json: '["minimal","complete"]'
@@ -237,7 +237,7 @@ jobs:
           "TF_VAR_nginx_package_hash=$(Get-Content (Join-Path $dest 'nginx.hash') -Raw)" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Apply the custom package assignments (complete stack, phase 2)
-        uses: libre-devops/terraform-azure@3b6488e447065ba997b656b68a13b7a5264e29dc # v1.0.6
+        uses: libre-devops/terraform-azure@ff5486222197655c028c9398ac763d4ae592d8ca # v1.1.0
         with:
           terraform-code-location: examples
           terraform-stack-to-run-json: '["complete"]'
@@ -319,7 +319,7 @@ jobs:
       # is safe (it removes whatever landed).
       - name: Plan-destroy and destroy the example stacks
         if: ${{ always() }}
-        uses: libre-devops/terraform-azure@3b6488e447065ba997b656b68a13b7a5264e29dc # v1.0.6
+        uses: libre-devops/terraform-azure@ff5486222197655c028c9398ac763d4ae592d8ca # v1.1.0
         with:
           terraform-code-location: examples
           terraform-stack-to-run-json: '["minimal","complete"]'
